@@ -1,15 +1,18 @@
 mod doc;
 mod keyboard;
+mod midi_input;
 mod synth;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use clap::Parser;
 use eframe::egui::{self, Color32, RichText};
 
 use doc::{ActionKind, ConfigDoc, NoteMapping};
+use midi_input::MidiIn;
 use midimap::config::{Config, note_name};
+use midimap::midi::MidiEvent;
 use synth::Synth;
 
 #[derive(Parser)]
@@ -30,14 +33,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1290.0, 300.0])
+            .with_inner_size([1290.0, 330.0])
             .with_min_inner_size([480.0, 260.0]),
         ..Default::default()
     };
     eframe::run_native(
         "midimap",
         options,
-        Box::new(|_cc| Ok(Box::new(App::new(doc)))),
+        Box::new(|cc| Ok(Box::new(App::new(doc, cc.egui_ctx.clone())))),
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -52,6 +55,80 @@ struct App {
     status: Status,
     /// Set when `midimap run` would read a different file than the one edited.
     shadow_warning: Option<String>,
+    midi: MidiState,
+}
+
+struct MidiState {
+    ctx: egui::Context,
+    ports: Vec<String>,
+    conn: Option<MidiIn>,
+    /// Problem with listing or connecting, shown next to the port selector.
+    error: Option<String>,
+    /// Notes currently held down on the device.
+    held: BTreeSet<u8>,
+    /// Play the synth for incoming notes.
+    sound: bool,
+    /// Open the editor for incoming notes.
+    learn: bool,
+    last_event: Option<String>,
+}
+
+impl MidiState {
+    /// List ports and connect to the one `midimap run` would use.
+    fn new(ctx: egui::Context, filter: Option<&str>) -> Self {
+        let mut state = Self {
+            ctx,
+            ports: Vec::new(),
+            conn: None,
+            error: None,
+            held: BTreeSet::new(),
+            sound: true,
+            learn: false,
+            last_event: None,
+        };
+        state.rescan();
+        if let Some(name) = midi_input::pick_port(&state.ports, filter).cloned() {
+            state.connect(Some(name));
+        } else if let (Some(f), false) = (filter, state.ports.is_empty()) {
+            state.error = Some(format!("No port matching '{}' (from config)", f));
+        }
+        state
+    }
+
+    fn rescan(&mut self) {
+        match midi_input::list_ports() {
+            Ok(ports) => {
+                self.ports = ports;
+                self.error = None;
+            }
+            Err(e) => {
+                self.ports.clear();
+                self.error = Some(e);
+            }
+        }
+        if let Some(c) = &self.conn
+            && !self.ports.iter().any(|p| p == c.port_name())
+        {
+            self.connect(None);
+        }
+    }
+
+    fn connect(&mut self, name: Option<String>) {
+        // Close the old port before opening the new one.
+        self.conn = None;
+        self.held.clear();
+        self.error = None;
+        if let Some(name) = name {
+            match MidiIn::connect(&name, self.ctx.clone()) {
+                Ok(c) => self.conn = Some(c),
+                Err(e) => self.error = Some(e),
+            }
+        }
+    }
+
+    fn port_name(&self) -> Option<&str> {
+        self.conn.as_ref().map(MidiIn::port_name)
+    }
 }
 
 enum Status {
@@ -73,7 +150,7 @@ struct Row {
 }
 
 impl App {
-    fn new(doc: ConfigDoc) -> Self {
+    fn new(doc: ConfigDoc, ctx: egui::Context) -> Self {
         let (synth, status) = match Synth::new() {
             Ok(s) => (
                 Some(s),
@@ -81,7 +158,9 @@ impl App {
             ),
             Err(e) => (None, Status::Error(format!("Sound disabled: {}", e))),
         };
+        let midi = MidiState::new(ctx, doc.port().as_deref());
         let mut app = Self {
+            midi,
             mappings: doc.note_mappings(),
             doc,
             synth,
@@ -92,6 +171,82 @@ impl App {
         };
         app.check_shadowing();
         app
+    }
+
+    fn handle_midi(&mut self) {
+        let events: Vec<MidiEvent> = match &self.midi.conn {
+            Some(c) => c.events().collect(),
+            None => return,
+        };
+        for event in events {
+            match event {
+                MidiEvent::NoteOn {
+                    channel,
+                    note,
+                    velocity,
+                } => {
+                    self.midi.held.insert(note);
+                    self.selected = Some(note);
+                    if self.midi.sound
+                        && let Some(s) = &self.synth
+                    {
+                        s.play(note);
+                    }
+                    if self.midi.learn && self.editor.is_none() {
+                        self.open_editor(note);
+                    }
+                    self.midi.last_event = Some(format!(
+                        "ch{} {} (MIDI {}) vel {}",
+                        channel + 1,
+                        note_name(note),
+                        note,
+                        velocity
+                    ));
+                }
+                MidiEvent::NoteOff { note, .. } => {
+                    self.midi.held.remove(&note);
+                }
+                MidiEvent::ControlChange { channel, cc, value } => {
+                    self.midi.last_event = Some(format!("ch{} CC {} = {}", channel + 1, cc, value));
+                }
+            }
+        }
+    }
+
+    fn midi_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("MIDI in:");
+            let current = self.midi.port_name().map(String::from);
+            let mut choice = current.clone();
+            egui::ComboBox::from_id_salt("midi-port")
+                .width(220.0)
+                .selected_text(current.as_deref().unwrap_or("(none)"))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut choice, None, "(none)");
+                    for p in &self.midi.ports {
+                        ui.selectable_value(&mut choice, Some(p.clone()), p);
+                    }
+                });
+            if choice != current {
+                self.midi.connect(choice);
+            }
+            if ui
+                .button("Rescan")
+                .on_hover_text("Look for MIDI devices again")
+                .clicked()
+            {
+                self.midi.rescan();
+            }
+            ui.checkbox(&mut self.midi.sound, "Sound")
+                .on_hover_text("Play a tone for notes from the device");
+            ui.checkbox(&mut self.midi.learn, "MIDI learn")
+                .on_hover_text("Open the editor for the key pressed on the device");
+            if let Some(e) = &self.midi.error {
+                ui.colored_label(Color32::from_rgb(0xd0, 0x40, 0x40), e);
+            } else if self.midi.ports.is_empty() {
+                ui.label("No MIDI input ports found.");
+            }
+        });
     }
 
     fn check_shadowing(&mut self) {
@@ -282,6 +437,8 @@ fn editor_ui(ui: &mut egui::Ui, editor: &mut Editor, action: &mut Option<EditorA
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.handle_midi();
+
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(self.doc.path().display().to_string()).monospace());
@@ -292,6 +449,7 @@ impl eframe::App for App {
             if let Some(w) = &self.shadow_warning {
                 ui.colored_label(Color32::from_rgb(0xd0, 0x90, 0x20), format!("⚠ {}", w));
             }
+            self.midi_bar(ui);
         });
 
         let mut hovered = None;
@@ -304,7 +462,7 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::horizontal().show(ui, |ui| {
-                let resp = keyboard::keyboard(ui, &self.mappings, self.selected);
+                let resp = keyboard::keyboard(ui, &self.mappings, &self.midi.held, self.selected);
                 if let Some(n) = resp.pressed {
                     self.selected = Some(n);
                     if let Some(s) = &self.synth {
@@ -327,6 +485,9 @@ impl eframe::App for App {
                     None => "(no mapping)".into(),
                 };
                 ui.label(format!("{} (MIDI {}) → {}", note_name(n), n, summary));
+            }
+            if let Some(e) = &self.midi.last_event {
+                ui.label(RichText::new(format!("Last MIDI in: {}", e)).weak());
             }
         });
 

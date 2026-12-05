@@ -1587,6 +1587,7 @@ dependencies = [
  "cpal",
  "eframe",
  "midimap",
+ "midir",
  "toml",
  "toml_edit 0.22.27",
 ]

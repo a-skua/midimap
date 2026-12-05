@@ -78,6 +78,13 @@ cargo run -p midimap-gui -- path/to/config.toml
 - **Save** writes the file right away, creating `~/.config/midimap/` if needed.
   Comments and untouched entries are kept as they are.
 - Keys with mappings are highlighted. CC mappings are not editable in the GUI yet.
+- **MIDI input**: connects to the port `midimap run` would use (`port` in the
+  config, else the first port); pick another one or **Rescan** in the header.
+  Keys held on the device light up, select the key and play a tone (**Sound**).
+  With **MIDI learn** on, pressing a key on the device opens its editor.
+  Mapped actions are never run by the GUI.
+  The GUI can stay connected while `midimap run` is running, but `run` reads
+  the config only at startup: restart it after saving.
 
 ## Configuration
 

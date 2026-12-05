@@ -1,6 +1,6 @@
 //! Piano keyboard widget.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
@@ -17,6 +17,8 @@ const BLACK_H_RATIO: f32 = 0.62;
 
 const MAPPED_WHITE: Color32 = Color32::from_rgb(0x9c, 0xc8, 0xf5);
 const MAPPED_BLACK: Color32 = Color32::from_rgb(0x1f, 0x5f, 0xa8);
+const HELD_WHITE: Color32 = Color32::from_rgb(0x8f, 0xd9, 0x9b);
+const HELD_BLACK: Color32 = Color32::from_rgb(0x2e, 0x8b, 0x45);
 const SELECTED: Color32 = Color32::from_rgb(0xf2, 0xa1, 0x3b);
 
 #[derive(Default)]
@@ -69,10 +71,12 @@ impl Layout {
     }
 }
 
-/// Draw the keyboard. Keys present in `mapped` are tinted; `selected` is outlined.
+/// Draw the keyboard. Keys present in `mapped` are tinted, keys in `held`
+/// (pressed on a MIDI device) are lit, and `selected` is outlined.
 pub fn keyboard<T>(
     ui: &mut egui::Ui,
     mapped: &BTreeMap<u8, T>,
+    held: &BTreeSet<u8>,
     selected: Option<u8>,
 ) -> KeyboardResponse {
     let whites = RANGE.clone().filter(|&n| !is_black(n)).count() as f32;
@@ -108,6 +112,9 @@ pub fn keyboard<T>(
                 (true, false) => Color32::from_gray(25),
                 (true, true) => MAPPED_BLACK,
             };
+            if held.contains(&note) {
+                fill = if black { HELD_BLACK } else { HELD_WHITE };
+            }
             if hovered == Some(note) {
                 fill = fill.gamma_multiply(0.85);
             }

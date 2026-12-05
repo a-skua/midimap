@@ -3,11 +3,7 @@ use midir::{Ignore, MidiInput};
 use std::sync::mpsc;
 
 use midimap::config::{Config, Mapping};
-
-enum MidiEvent {
-    NoteOn { channel: u8, note: u8 },
-    ControlChange { channel: u8, cc: u8, value: u8 },
-}
+use midimap::midi::{MidiEvent, find_port};
 
 pub fn cmd_list() -> Result<(), Box<dyn std::error::Error>> {
     let mut midi_in = MidiInput::new("midimap")?;
@@ -39,59 +35,19 @@ pub fn cmd_run(config_path: Option<&str>, debug: bool) -> Result<(), Box<dyn std
 
     let mut midi_in = MidiInput::new("midimap")?;
     midi_in.ignore(Ignore::None);
-    let ports = midi_in.ports();
-
-    if ports.is_empty() {
-        return Err("No MIDI input ports found.".into());
-    }
-
-    let port_idx = if let Some(filter) = &port_filter {
-        ports
-            .iter()
-            .position(|p| {
-                midi_in
-                    .port_name(p)
-                    .map(|n| n.contains(filter.as_str()))
-                    .unwrap_or(false)
-            })
-            .ok_or_else(|| format!("No port matching '{}'", filter))?
-    } else {
-        0
-    };
-
-    let port = &ports[port_idx];
-    let port_name = midi_in.port_name(port)?;
+    let port = find_port(&midi_in, port_filter.as_deref())?;
+    let port_name = midi_in.port_name(&port)?;
     println!("Listening on: {}", port_name);
     println!("Press Ctrl+C to stop.\n");
 
     let (tx, rx) = mpsc::channel::<MidiEvent>();
 
     let _conn = midi_in.connect(
-        port,
+        &port,
         "midimap-input",
         move |_, msg, _| {
-            if msg.len() < 2 {
-                return;
-            }
-            let status = msg[0] & 0xF0;
-            let channel = msg[0] & 0x0F;
-            match status {
-                // Note On with non-zero velocity
-                0x90 if msg.len() >= 3 && msg[2] > 0 => {
-                    let _ = tx.send(MidiEvent::NoteOn {
-                        channel,
-                        note: msg[1],
-                    });
-                }
-                // Control Change
-                0xB0 if msg.len() >= 3 => {
-                    let _ = tx.send(MidiEvent::ControlChange {
-                        channel,
-                        cc: msg[1],
-                        value: msg[2],
-                    });
-                }
-                _ => {}
+            if let Some(event) = MidiEvent::parse(msg) {
+                let _ = tx.send(event);
             }
         },
         (),
@@ -101,7 +57,7 @@ pub fn cmd_run(config_path: Option<&str>, debug: bool) -> Result<(), Box<dyn std
 
     for event in rx {
         match event {
-            MidiEvent::NoteOn { channel, note } => {
+            MidiEvent::NoteOn { channel, note, .. } => {
                 for m in &mappings {
                     if m.note != Some(note) {
                         continue;
@@ -134,6 +90,7 @@ pub fn cmd_run(config_path: Option<&str>, debug: bool) -> Result<(), Box<dyn std
                     m.action.run(&mut enigo);
                 }
             }
+            MidiEvent::NoteOff { .. } => {}
         }
     }
 

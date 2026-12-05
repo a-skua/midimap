@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 midimap = { path = ".." }
+midir = "0.9"
 clap = { version = "4", features = ["derive"] }
 toml = "0.8"
 toml_edit = "0.22"

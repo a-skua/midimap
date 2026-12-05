@@ -83,6 +83,14 @@ impl ConfigDoc {
         &self.path
     }
 
+    /// The `port` filter (substring of the MIDI input port name), if set.
+    pub fn port(&self) -> Option<String> {
+        self.doc
+            .get("port")
+            .and_then(Item::as_str)
+            .map(String::from)
+    }
+
     /// All note mappings, keyed by MIDI note number.
     /// Entries whose note cannot be parsed are skipped (and left untouched on save).
     pub fn note_mappings(&self) -> BTreeMap<u8, Vec<NoteMapping>> {
@@ -330,6 +338,8 @@ keys = ["space"]
         // `des4` and `cis4` are the same key
         assert_eq!(m[&61], vec![keys("cmd+v")]);
         assert_eq!(m.len(), 2);
+        assert_eq!(d.port().as_deref(), Some("Arturia"));
+        assert_eq!(doc("").port(), None);
     }
 
     #[test]
