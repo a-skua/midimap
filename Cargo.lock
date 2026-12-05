@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "midimap"
-version = "2026.12.6+1"
+version = "2026.12.6"
 dependencies = [
  "clap",
  "enigo",

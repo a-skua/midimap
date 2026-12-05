@@ -41,7 +41,7 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "midimap") | .version')
           if [ "${version}" != "${TAG%%+*}" ]; then
-            echo "::error::tag ${TAG} does not match Cargo.toml version ${version}"
+            echo "::error::Cargo.toml version must be ${TAG%%+*} (tag ${TAG} without +N), but got ${version}"
             exit 1
           fi
         env:
