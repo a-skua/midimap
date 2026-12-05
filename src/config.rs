@@ -47,6 +47,14 @@ impl Config {
         Ok(config)
     }
 
+    /// Validate every `[[map]]` entry and turn it into a runnable mapping.
+    pub fn into_mappings(self) -> Result<Vec<Mapping>, String> {
+        self.mappings
+            .into_iter()
+            .map(MappingConfig::resolve)
+            .collect()
+    }
+
     /// The per-user config file: `~/.config/midimap/config.toml`.
     pub fn default_path() -> Option<PathBuf> {
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/midimap/config.toml"))

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 
-use midimap::config::{Config, note_name, parse_note};
+use midimap::config::{Config, Mapping, note_name, parse_note};
 use midimap::keys::parse_combo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +89,13 @@ impl ConfigDoc {
             .get("port")
             .and_then(Item::as_str)
             .map(String::from)
+    }
+
+    /// The whole config as `midimap run` would load it (notes and CC).
+    pub fn runnable_mappings(&self) -> Result<Vec<Mapping>, String> {
+        toml::from_str::<Config>(&self.doc.to_string())
+            .map_err(|e| format!("Invalid config: {}", e))?
+            .into_mappings()
     }
 
     /// All note mappings, keyed by MIDI note number.
@@ -340,6 +347,9 @@ keys = ["space"]
         assert_eq!(m.len(), 2);
         assert_eq!(d.port().as_deref(), Some("Arturia"));
         assert_eq!(doc("").port(), None);
+        // Includes the CC entry.
+        assert_eq!(d.runnable_mappings().unwrap().len(), 3);
+        assert!(doc("[[map]]\nnote = \"c4\"\n").runnable_mappings().is_err());
     }
 
     #[test]

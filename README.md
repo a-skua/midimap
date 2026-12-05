@@ -82,9 +82,14 @@ cargo run -p midimap-gui -- path/to/config.toml
   config, else the first port); pick another one or **Rescan** in the header.
   Keys held on the device light up, select the key and play a tone (**Sound**).
   With **MIDI learn** on, pressing a key on the device opens its editor.
-  Mapped actions are never run by the GUI.
   The GUI can stay connected while `midimap run` is running, but `run` reads
   the config only at startup: restart it after saving.
+- **Run**: toggle **▶ Run** to fire mapped actions for MIDI input, like
+  `midimap run`, with saved changes applied immediately. Actions are paused
+  while an editor is open or MIDI learn is on, and clicking keys on screen
+  never runs them. On macOS the app or terminal running `midimap-gui` needs
+  the Accessibility permission. Don't use it together with `midimap run`, or
+  each action fires twice.
 - **Japanese text**: egui's bundled fonts have no CJK glyphs, so a system
   font is loaded as a fallback (Hiragino on macOS; Noto Sans CJK, IPA or
   Takao on Linux, e.g. `sudo apt-get install fonts-noto-cjk`). To use another

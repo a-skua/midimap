@@ -1,8 +1,8 @@
-use enigo::{Enigo, Settings};
 use midir::{Ignore, MidiInput};
 use std::sync::mpsc;
 
-use midimap::config::{Config, Mapping};
+use midimap::config::Config;
+use midimap::engine::Engine;
 use midimap::midi::{MidiEvent, find_port};
 
 pub fn cmd_list() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,13 +25,8 @@ pub fn cmd_run(config_path: Option<&str>, debug: bool) -> Result<(), Box<dyn std
     let path = Config::resolve_path(config_path)?;
     println!("Using config: {}", path.display());
     let config = Config::load(&path)?;
-    let port_filter = config.port;
-
-    let mappings: Vec<Mapping> = config
-        .mappings
-        .into_iter()
-        .map(|m| m.resolve())
-        .collect::<Result<_, String>>()?;
+    let port_filter = config.port.clone();
+    let mappings = config.into_mappings()?;
 
     let mut midi_in = MidiInput::new("midimap")?;
     midi_in.ignore(Ignore::None);
@@ -53,45 +48,14 @@ pub fn cmd_run(config_path: Option<&str>, debug: bool) -> Result<(), Box<dyn std
         (),
     )?;
 
-    let mut enigo = Enigo::new(&Settings::default())?;
+    let mut engine = Engine::new(mappings)?;
 
     for event in rx {
-        match event {
-            MidiEvent::NoteOn { channel, note, .. } => {
-                for m in &mappings {
-                    if m.note != Some(note) {
-                        continue;
-                    }
-                    // channel in MIDI is 0-indexed; config uses 1-indexed
-                    if m.channel.is_some_and(|ch| ch != channel + 1) {
-                        continue;
-                    }
-                    if debug {
-                        let label = m.note_name.as_deref().unwrap_or("");
-                        println!("note {} ({}) → {}", label, note, m.action.label());
-                    }
-                    m.action.run(&mut enigo);
-                }
+        engine.handle(&event, |line| {
+            if debug {
+                println!("{}", line);
             }
-            MidiEvent::ControlChange { channel, cc, value } => {
-                for m in &mappings {
-                    if m.cc != Some(cc) {
-                        continue;
-                    }
-                    if m.channel.is_some_and(|ch| ch != channel + 1) {
-                        continue;
-                    }
-                    if m.min_value.is_some_and(|min| value < min) {
-                        continue;
-                    }
-                    if debug {
-                        println!("cc {}={} → {}", cc, value, m.action.label());
-                    }
-                    m.action.run(&mut enigo);
-                }
-            }
-            MidiEvent::NoteOff { .. } => {}
-        }
+        });
     }
 
     Ok(())

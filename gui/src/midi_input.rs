@@ -8,6 +8,8 @@ use midir::{Ignore, MidiInput, MidiInputConnection};
 
 use midimap::midi::{MidiEvent, port_names};
 
+use crate::runner::EventSink;
+
 const CLIENT_NAME: &str = "midimap-gui";
 
 pub fn list_ports() -> Result<Vec<String>, String> {
@@ -33,8 +35,9 @@ pub struct MidiIn {
 
 impl MidiIn {
     /// Connect to the input port named exactly `name`.
-    /// Each event wakes the UI through `ctx.request_repaint()`.
-    pub fn connect(name: &str, ctx: egui::Context) -> Result<Self, String> {
+    /// Each event wakes the UI through `ctx.request_repaint()` and is also
+    /// passed to `run` (which ignores it unless Run mode is on).
+    pub fn connect(name: &str, ctx: egui::Context, run: EventSink) -> Result<Self, String> {
         let mut midi_in = MidiInput::new(CLIENT_NAME).map_err(|e| format!("MIDI: {}", e))?;
         midi_in.ignore(Ignore::All);
         let port = midi_in
@@ -49,10 +52,11 @@ impl MidiIn {
                 &port,
                 "midimap-gui-input",
                 move |_, msg, _| {
-                    if let Some(event) = MidiEvent::parse(msg)
-                        && tx.send(event).is_ok()
-                    {
-                        ctx.request_repaint();
+                    if let Some(event) = MidiEvent::parse(msg) {
+                        run.send(event);
+                        if tx.send(event).is_ok() {
+                            ctx.request_repaint();
+                        }
                     }
                 },
                 (),

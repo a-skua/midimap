@@ -2,6 +2,7 @@ mod doc;
 mod fonts;
 mod keyboard;
 mod midi_input;
+mod runner;
 mod synth;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +15,7 @@ use doc::{ActionKind, ConfigDoc, NoteMapping};
 use midi_input::MidiIn;
 use midimap::config::{Config, note_name};
 use midimap::midi::MidiEvent;
+use runner::{EventSink, Runner};
 use synth::Synth;
 
 #[derive(Parser)]
@@ -57,10 +59,22 @@ struct App {
     /// Set when `midimap run` would read a different file than the one edited.
     shadow_warning: Option<String>,
     midi: MidiState,
+    run: RunState,
+}
+
+struct RunState {
+    runner: Runner,
+    /// The user's Run toggle. Actions only fire while no editor is open.
+    on: bool,
+    /// Why Run cannot be used (invalid config, keyboard emulation failed).
+    error: Option<String>,
+    /// Result of the macOS Accessibility check when Run was turned on.
+    can_send_keys: bool,
 }
 
 struct MidiState {
     ctx: egui::Context,
+    run_sink: EventSink,
     ports: Vec<String>,
     conn: Option<MidiIn>,
     /// Problem with listing or connecting, shown next to the port selector.
@@ -76,9 +90,10 @@ struct MidiState {
 
 impl MidiState {
     /// List ports and connect to the one `midimap run` would use.
-    fn new(ctx: egui::Context, filter: Option<&str>) -> Self {
+    fn new(ctx: egui::Context, run_sink: EventSink, filter: Option<&str>) -> Self {
         let mut state = Self {
             ctx,
+            run_sink,
             ports: Vec::new(),
             conn: None,
             error: None,
@@ -120,7 +135,7 @@ impl MidiState {
         self.held.clear();
         self.error = None;
         if let Some(name) = name {
-            match MidiIn::connect(&name, self.ctx.clone()) {
+            match MidiIn::connect(&name, self.ctx.clone(), self.run_sink.clone()) {
                 Ok(c) => self.conn = Some(c),
                 Err(e) => self.error = Some(e),
             }
@@ -167,10 +182,17 @@ impl App {
             ),
             (_, status) => status,
         };
-        let midi = MidiState::new(ctx, doc.port().as_deref());
+        let runner = Runner::spawn(ctx.clone());
+        let midi = MidiState::new(ctx, runner.sink(), doc.port().as_deref());
         let mut app = Self {
             midi,
-            mappings: doc.note_mappings(),
+            run: RunState {
+                runner,
+                on: false,
+                error: None,
+                can_send_keys: true,
+            },
+            mappings: BTreeMap::new(),
             doc,
             synth,
             selected: None,
@@ -179,7 +201,78 @@ impl App {
             shadow_warning: None,
         };
         app.check_shadowing();
+        app.doc_changed();
         app
+    }
+
+    /// Refresh everything derived from the document after loading or saving.
+    fn doc_changed(&mut self) {
+        self.mappings = self.doc.note_mappings();
+        match self.doc.runnable_mappings() {
+            Ok(m) => {
+                self.run.runner.set_mappings(m);
+                self.run.error = None;
+            }
+            Err(e) => {
+                self.run.on = false;
+                self.run.error = Some(e);
+            }
+        }
+    }
+
+    fn run_bar(&mut self, ui: &mut egui::Ui) {
+        if let Some(e) = self.run.runner.take_error() {
+            self.run.on = false;
+            self.run.error = Some(e);
+        }
+        ui.horizontal(|ui| {
+            let resp = ui
+                .add_enabled_ui(self.run.error.is_none(), |ui| {
+                    ui.toggle_value(&mut self.run.on, "▶ Run")
+                })
+                .inner
+                .on_hover_text(
+                    "Run mapped actions for notes/CC from the MIDI device, like `midimap run`. \
+                     Don't run both at once, or each action fires twice.",
+                );
+            if resp.changed() && self.run.on {
+                self.run.can_send_keys = runner::can_send_keys();
+            }
+
+            let orange = Color32::from_rgb(0xd0, 0x90, 0x20);
+            if let Some(e) = &self.run.error {
+                ui.colored_label(Color32::from_rgb(0xd0, 0x40, 0x40), e);
+            } else if !self.run.on {
+                ui.label("Stopped: notes only light up keys.");
+            } else if self.midi.conn.is_none() {
+                ui.colored_label(orange, "Running, but no MIDI port is connected.");
+            } else if self.editor.is_some() {
+                ui.colored_label(orange, "Paused while the editor is open.");
+            } else if self.midi.learn {
+                ui.colored_label(orange, "Paused while MIDI learn is on.");
+            } else {
+                ui.colored_label(
+                    Color32::from_rgb(0x2e, 0x8b, 0x45),
+                    "Running: mapped actions fire for MIDI input.",
+                );
+            }
+            if self.run.on && !self.run.can_send_keys {
+                ui.colored_label(
+                    orange,
+                    "⚠ No Accessibility permission: keys/text are dropped. \
+                     Allow the app or terminal running midimap-gui in System Settings → \
+                     Privacy & Security → Accessibility, then toggle Run again.",
+                );
+            }
+        });
+    }
+
+    /// Fire actions only when Run is on and nothing is being edited:
+    /// keystrokes would otherwise land in the editor, and a key pressed for
+    /// MIDI learn would also trigger its action.
+    fn update_run_enabled(&self) {
+        let active = self.run.on && self.editor.is_none() && !self.midi.learn;
+        self.run.runner.set_enabled(active);
     }
 
     fn handle_midi(&mut self) {
@@ -272,7 +365,7 @@ impl App {
         match ConfigDoc::open(self.doc.path()) {
             Ok(doc) => {
                 self.doc = doc;
-                self.mappings = self.doc.note_mappings();
+                self.doc_changed();
                 self.status = Status::Info("Reloaded.".into());
             }
             Err(e) => self.status = Status::Error(e),
@@ -325,7 +418,7 @@ impl App {
         doc.set_note_mappings(note, &mappings)?;
         doc.save()?;
         self.doc = doc;
-        self.mappings = self.doc.note_mappings();
+        self.doc_changed();
         self.status = Status::Info(format!(
             "Saved {} to {}",
             note_name(note),
@@ -477,6 +570,7 @@ impl eframe::App for App {
                 ui.colored_label(Color32::from_rgb(0xd0, 0x90, 0x20), format!("⚠ {}", w));
             }
             self.midi_bar(ui);
+            self.run_bar(ui);
         });
 
         let mut hovered = None;
@@ -516,10 +610,14 @@ impl eframe::App for App {
             if let Some(e) = &self.midi.last_event {
                 ui.label(RichText::new(format!("Last MIDI in: {}", e)).weak());
             }
+            if let Some(a) = self.run.runner.last_actions().first() {
+                ui.label(RichText::new(format!("Last action: {}", a)).weak());
+            }
         });
 
         let ctx = ui.ctx().clone();
         self.editor_window(&ctx);
+        self.update_run_enabled();
     }
 }
 
