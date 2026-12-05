@@ -1,4 +1,5 @@
 mod doc;
+mod fonts;
 mod keyboard;
 mod midi_input;
 mod synth;
@@ -33,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1290.0, 330.0])
+            .with_inner_size([1290.0, 480.0])
             .with_min_inner_size([480.0, 260.0]),
         ..Default::default()
     };
@@ -157,6 +158,14 @@ impl App {
                 Status::Info("Click a key to play it, double-click to edit its mappings.".into()),
             ),
             Err(e) => (None, Status::Error(format!("Sound disabled: {}", e))),
+        };
+        let status = match (fonts::install_cjk_fallback(&ctx), status) {
+            (None, Status::Info(_)) => Status::Error(
+                "No Japanese font found: non-Latin text shows as boxes. \
+                 Set MIDIMAP_GUI_FONT to a .ttf/.otf/.ttc file."
+                    .into(),
+            ),
+            (_, status) => status,
         };
         let midi = MidiState::new(ctx, doc.port().as_deref());
         let mut app = Self {
@@ -333,7 +342,9 @@ impl App {
         let mut action = None;
         egui::Window::new(format!("{} (MIDI {})", note_name(editor.note), editor.note))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .default_width(560.0)
+            .min_width(380.0)
             .open(&mut open)
             .show(ctx, |ui| {
                 editor_ui(ui, &mut editor, &mut action);
@@ -364,47 +375,63 @@ enum EditorAction {
     Cancel,
 }
 
+/// One mapping: action kind, channel and a remove button on top,
+/// the value in a full-width field below. Returns true if removal was requested.
+fn mapping_row(ui: &mut egui::Ui, i: usize, row: &mut Row) -> bool {
+    let mut remove = false;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt(("kind", i))
+                .width(64.0)
+                .selected_text(row.kind.as_str())
+                .show_ui(ui, |ui| {
+                    for k in ActionKind::ALL {
+                        ui.selectable_value(&mut row.kind, k, k.as_str());
+                    }
+                });
+            ui.label("channel");
+            ui.add(
+                egui::TextEdit::singleline(&mut row.channel)
+                    .hint_text("any")
+                    .desired_width(40.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("✕").on_hover_text("Remove").clicked() {
+                    remove = true;
+                }
+            });
+        });
+        let width = ui.available_width();
+        let field = match row.kind {
+            ActionKind::Keys => egui::TextEdit::singleline(&mut row.value)
+                .hint_text("cmd+shift+z")
+                .font(egui::TextStyle::Monospace),
+            ActionKind::Text => egui::TextEdit::singleline(&mut row.value).hint_text("こんにちは"),
+            ActionKind::Sh => egui::TextEdit::multiline(&mut row.value)
+                .hint_text("say hello")
+                .font(egui::TextStyle::Monospace)
+                .desired_rows(2),
+        };
+        ui.add(field.desired_width(width));
+    });
+    remove
+}
+
 fn editor_ui(ui: &mut egui::Ui, editor: &mut Editor, action: &mut Option<EditorAction>) {
     if editor.rows.is_empty() {
         ui.label("No mappings for this key yet.");
     } else {
         let mut remove = None;
-        egui::Grid::new("mappings")
-            .num_columns(4)
-            .spacing([8.0, 6.0])
+        egui::ScrollArea::vertical()
+            .max_height(420.0)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.label("action");
-                ui.label("value");
-                ui.label("channel");
-                ui.end_row();
                 for (i, row) in editor.rows.iter_mut().enumerate() {
-                    egui::ComboBox::from_id_salt(("kind", i))
-                        .width(64.0)
-                        .selected_text(row.kind.as_str())
-                        .show_ui(ui, |ui| {
-                            for k in ActionKind::ALL {
-                                ui.selectable_value(&mut row.kind, k, k.as_str());
-                            }
-                        });
-                    let hint = match row.kind {
-                        ActionKind::Keys => "cmd+shift+z",
-                        ActionKind::Text => "α",
-                        ActionKind::Sh => "say hello",
-                    };
-                    ui.add(
-                        egui::TextEdit::singleline(&mut row.value)
-                            .hint_text(hint)
-                            .desired_width(220.0),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut row.channel)
-                            .hint_text("any")
-                            .desired_width(40.0),
-                    );
-                    if ui.small_button("✕").on_hover_text("Remove").clicked() {
+                    if mapping_row(ui, i, row) {
                         remove = Some(i);
                     }
-                    ui.end_row();
+                    ui.add_space(4.0);
                 }
             });
         if let Some(i) = remove {

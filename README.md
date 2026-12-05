@@ -85,6 +85,10 @@ cargo run -p midimap-gui -- path/to/config.toml
   Mapped actions are never run by the GUI.
   The GUI can stay connected while `midimap run` is running, but `run` reads
   the config only at startup: restart it after saving.
+- **Japanese text**: egui's bundled fonts have no CJK glyphs, so a system
+  font is loaded as a fallback (Hiragino on macOS; Noto Sans CJK, IPA or
+  Takao on Linux, e.g. `sudo apt-get install fonts-noto-cjk`). To use another
+  font, set `MIDIMAP_GUI_FONT=/path/to/font.ttf` (`.otf`/`.ttc` also work).
 
 ## Configuration
 
