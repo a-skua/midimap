@@ -2,7 +2,7 @@ use enigo::{Enigo, Settings};
 use midir::{Ignore, MidiInput};
 use std::sync::mpsc;
 
-use crate::config::{Config, Mapping};
+use midimap::config::{Config, Mapping};
 
 enum MidiEvent {
     NoteOn { channel: u8, note: u8 },
