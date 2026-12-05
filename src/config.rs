@@ -47,6 +47,19 @@ impl Config {
         Ok(config)
     }
 
+    /// Validate every `[[map]]` entry and turn it into a runnable mapping.
+    pub fn into_mappings(self) -> Result<Vec<Mapping>, String> {
+        self.mappings
+            .into_iter()
+            .map(MappingConfig::resolve)
+            .collect()
+    }
+
+    /// The per-user config file: `~/.config/midimap/config.toml`.
+    pub fn default_path() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/midimap/config.toml"))
+    }
+
     /// Resolve the config file path. If `explicit` is provided, use it as-is.
     /// Otherwise look up `./midimap.toml`, then `~/.config/midimap/config.toml`.
     pub fn resolve_path(explicit: Option<&str>) -> Result<PathBuf, String> {
@@ -57,11 +70,10 @@ impl Config {
         if cwd.is_file() {
             return Ok(cwd);
         }
-        if let Ok(home) = std::env::var("HOME") {
-            let xdg = PathBuf::from(home).join(".config/midimap/config.toml");
-            if xdg.is_file() {
-                return Ok(xdg);
-            }
+        if let Some(user) = Self::default_path()
+            && user.is_file()
+        {
+            return Ok(user);
         }
         Err("No config file found (tried ./midimap.toml and ~/.config/midimap/config.toml)".into())
     }
@@ -146,9 +158,30 @@ pub fn parse_note(s: &str) -> Result<u8, String> {
     Ok(midi as u8)
 }
 
+/// Spell a MIDI note number the way `parse_note` reads it, using sharps:
+/// 60 → `c4`, 61 → `cis4`, 0 → `c-1`.
+pub fn note_name(note: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "c", "cis", "d", "dis", "e", "f", "fis", "g", "gis", "a", "ais", "b",
+    ];
+    let octave = i32::from(note / 12) - 1;
+    format!("{}{}", NAMES[usize::from(note % 12)], octave)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_note;
+    use super::{note_name, parse_note};
+
+    #[test]
+    fn note_name_round_trips() {
+        assert_eq!(note_name(60), "c4");
+        assert_eq!(note_name(61), "cis4");
+        assert_eq!(note_name(0), "c-1");
+        assert_eq!(note_name(127), "g9");
+        for n in 0..=127u8 {
+            assert_eq!(parse_note(&note_name(n)).unwrap(), n);
+        }
+    }
 
     #[test]
     fn naturals() {
