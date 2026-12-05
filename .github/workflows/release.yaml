@@ -1,14 +1,17 @@
-run-name: Release ${{ inputs.version }}
+run-name: Release ${{ github.ref_name }}
 name: Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version (e.g. 0.1.0)"
-        required: true
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
 
 permissions: {}
+
+# 同じタグが再pushされたら，承認待ちを含む古いrunをキャンセルして最新のrunだけを残す
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -26,7 +29,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux deps
         if: runner.os == 'Linux'
@@ -38,31 +41,35 @@ jobs:
 
       - name: Package
         run: |
-          tar czf midimap-${{ inputs.version }}-${{ matrix.target }}.tar.gz \
+          tar czf midimap-${{ github.ref_name }}-${{ matrix.target }}.tar.gz \
             -C target/release midimap
 
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: midimap-${{ matrix.target }}
-          path: midimap-${{ inputs.version }}-${{ matrix.target }}.tar.gz
+          path: midimap-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
 
   release:
     needs: build
     runs-on: ubuntu-slim
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
 
       - run: |
           gh release create "${VERSION}" \
             --title "${VERSION}" \
+            --verify-tag \
             --generate-notes \
             midimap-*.tar.gz
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
