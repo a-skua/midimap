@@ -1,18 +1,21 @@
 [package]
 name = "midimap-gui"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "Piano-keyboard editor for midimap config files."
-license = "MIT"
-repository = "https://github.com/a-skua/midimap"
-publish = false
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../README.md"
+keywords = ["midi", "gui", "keymap", "piano", "shortcut"]
+categories = ["gui"]
 
 [[bin]]
 name = "midimap-gui"
 path = "src/main.rs"
 
 [dependencies]
-midimap = { path = ".." }
+midimap.workspace = true
 midir = "0.9"
 clap = { version = "4", features = ["derive"] }
 toml = "0.8"

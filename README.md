@@ -66,12 +66,15 @@ The config file is resolved in this order:
 ## GUI editor (experimental)
 
 `midimap-gui` shows a piano keyboard for editing note mappings.
-It lives in the `gui/` workspace member and is not published to crates.io yet.
+It is published to crates.io as a separate crate (same requirements as `midimap`):
 
 ```bash
-cargo run -p midimap-gui                      # edits ~/.config/midimap/config.toml
-cargo run -p midimap-gui -- path/to/config.toml
+cargo install midimap-gui
+midimap-gui                      # edits ~/.config/midimap/config.toml
+midimap-gui path/to/config.toml
 ```
+
+From a checkout, use `cargo run -p midimap-gui [-- path/to/config.toml]`.
 
 - **Click** a key to play it (sine tone through the default audio output)
 - **Double-click** a key to edit its mappings (`keys` / `text` / `sh`, optional channel)

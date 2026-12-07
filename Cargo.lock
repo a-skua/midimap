@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "midimap"
-version = "2026.12.6"
+version = "2026.12.7"
 dependencies = [
  "clap",
  "enigo",
@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "midimap-gui"
-version = "0.1.0"
+version = "2026.12.7"
 dependencies = [
  "clap",
  "cpal",

@@ -86,8 +86,9 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
 
+      # midimap と midimap-gui を依存順に publish する
       # y.m.d+N は作り直し用なので，y.m.d が publish 済みで失敗しても GitHub Release は作る
-      - run: cargo publish
+      - run: cargo publish --workspace
         continue-on-error: ${{ contains(github.ref_name, '+') }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
