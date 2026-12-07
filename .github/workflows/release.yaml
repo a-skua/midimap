@@ -53,12 +53,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libxdo-dev
 
-      - run: cargo build --release
+      # midimap と midimap-gui の両方をビルドする
+      - run: cargo build --release --workspace
 
       - name: Package
         run: |
           tar czf midimap-${{ github.ref_name }}-${{ matrix.target }}.tar.gz \
-            -C target/release midimap
+            -C target/release midimap midimap-gui
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -30,6 +30,7 @@ cargo install midimap
 ### Prebuilt binaries
 
 Download from [Releases](https://github.com/a-skua/midimap/releases).
+Each archive contains both `midimap` and `midimap-gui`.
 Builds are provided for:
 
 - macOS (arm64)
