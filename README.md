@@ -1,5 +1,10 @@
 # midimap
 
+[![Test](https://github.com/a-skua/midimap/actions/workflows/test.yaml/badge.svg)](https://github.com/a-skua/midimap/actions/workflows/test.yaml)
+[![Release](https://github.com/a-skua/midimap/actions/workflows/release.yaml/badge.svg)](https://github.com/a-skua/midimap/actions/workflows/release.yaml)
+[![midimap on crates.io](https://img.shields.io/crates/v/midimap?label=midimap)](https://crates.io/crates/midimap)
+[![midimap-gui on crates.io](https://img.shields.io/crates/v/midimap-gui?label=midimap-gui)](https://crates.io/crates/midimap-gui)
+
 Map MIDI events (notes, CC) to keyboard shortcuts on macOS and Linux.
 
 Inspired by [midistroke](https://github.com/charlieroberts/midiStroke/),
