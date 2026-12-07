@@ -550,7 +550,7 @@ fn mapping_row(ui: &mut egui::Ui, i: usize, row: &mut Row) -> bool {
                     .desired_width(40.0),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✕").on_hover_text("Remove").clicked() {
+                if ui.small_button("×").on_hover_text("Remove").clicked() {
                     remove = true;
                 }
             });
