@@ -75,8 +75,15 @@ cargo run -p midimap-gui -- path/to/config.toml
 
 - **Click** a key to play it (sine tone through the default audio output)
 - **Double-click** a key to edit its mappings (`keys` / `text` / `sh`, optional channel)
+- **Keyboard only**: Tab to the keyboard, then arrows select a key
+  (←/→ semitone, ↑/↓ octave), Space plays it and Enter (or **Edit…**) edits it.
 - **Save** writes the file right away, creating `~/.config/midimap/` if needed.
-  Comments and untouched entries are kept as they are.
+  Comments and untouched entries are kept as they are, and the file keeps its
+  permissions (a new file is created as 0600). If the key's mappings were changed
+  in the file since the editor opened, you choose to overwrite them or load the
+  file's version.
+- In the `keys` field, `+` separates keys; write the plus key itself as `+`
+  where a key is expected, e.g. `cmd++` or `ctrl+++a` (= `["ctrl", "+", "a"]`).
 - Keys with mappings are highlighted. CC mappings are not editable in the GUI yet.
 - **MIDI input**: connects to the port `midimap run` would use (`port` in the
   config, else the first port); pick another one or **Rescan** in the header.

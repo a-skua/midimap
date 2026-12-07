@@ -4,8 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    self, Align2, Color32, CornerRadius, EventFilter, FontId, Key, Modifiers, Pos2, Rect, Sense,
+    Stroke, StrokeKind, Vec2, WidgetInfo, WidgetType,
 };
+
+use midimap::config::note_name;
 
 /// A0 to C8, like an 88-key piano.
 pub const RANGE: RangeInclusive<u8> = 21..=108;
@@ -23,9 +26,11 @@ const SELECTED: Color32 = Color32::from_rgb(0xf2, 0xa1, 0x3b);
 
 #[derive(Default)]
 pub struct KeyboardResponse {
-    /// Key the primary button went down on this frame.
+    /// Key the primary button went down on this frame, or the key selected
+    /// with the arrow keys / played with Space while the keyboard has focus.
     pub pressed: Option<u8>,
-    pub double_clicked: Option<u8>,
+    /// Key double-clicked, or Enter pressed while the keyboard has focus.
+    pub edit: Option<u8>,
     pub hovered: Option<u8>,
 }
 
@@ -73,6 +78,10 @@ impl Layout {
 
 /// Draw the keyboard. Keys present in `mapped` are tinted, keys in `held`
 /// (pressed on a MIDI device) are lit, and `selected` is outlined.
+///
+/// The keyboard is focusable (Tab). While focused, Left/Right move the
+/// selection by a semitone, Up/Down by an octave, Space plays the selected
+/// key and Enter asks to edit it.
 pub fn keyboard<T>(
     ui: &mut egui::Ui,
     mapped: &BTreeMap<u8, T>,
@@ -95,10 +104,80 @@ pub fn keyboard<T>(
         out.pressed = hovered;
     }
     if resp.double_clicked() {
-        out.double_clicked = resp
+        out.edit = resp
             .interact_pointer_pos()
             .and_then(|p| layout.hit(&RANGE, p));
     }
+
+    if resp.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                resp.id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let (step, play, edit) = ui.input_mut(|i| {
+            let mut step = 0i32;
+            for (key, delta) in [
+                (Key::ArrowLeft, -1),
+                (Key::ArrowRight, 1),
+                (Key::ArrowDown, -12),
+                (Key::ArrowUp, 12),
+            ] {
+                if i.consume_key(Modifiers::NONE, key) {
+                    step += delta;
+                }
+            }
+            (
+                step,
+                i.consume_key(Modifiers::NONE, Key::Space),
+                i.consume_key(Modifiers::NONE, Key::Enter),
+            )
+        });
+        let current = selected.unwrap_or(60);
+        let target = if step != 0 && selected.is_some() {
+            Some(
+                (i32::from(current) + step)
+                    .clamp(i32::from(*RANGE.start()), i32::from(*RANGE.end()))
+                    as u8,
+            )
+        } else if step != 0 || play {
+            Some(current)
+        } else {
+            None
+        };
+        if let Some(n) = target {
+            out.pressed = Some(n);
+            ui.scroll_to_rect(layout.key_rect(n), None);
+        }
+        if edit {
+            out.edit = Some(current);
+        }
+    }
+
+    resp.widget_info(|| {
+        let label = match selected {
+            Some(n) => format!(
+                "Piano keyboard, {} (MIDI {}) selected{}. \
+                 Arrow keys select a key, Space plays it, Enter edits its mappings.",
+                note_name(n),
+                n,
+                if mapped.contains_key(&n) {
+                    ", mapped"
+                } else {
+                    ""
+                }
+            ),
+            None => "Piano keyboard. Arrow keys select a key, Space plays it, \
+                     Enter edits its mappings."
+                .to_string(),
+        };
+        WidgetInfo::labeled(WidgetType::Other, true, label)
+    });
 
     let painter = ui.painter_at(rect);
     let outline = Stroke::new(1.0, Color32::from_gray(60));
@@ -145,6 +224,10 @@ pub fn keyboard<T>(
                 );
             }
         }
+    }
+
+    if resp.has_focus() {
+        painter.rect_stroke(rect, 0, ui.visuals().selection.stroke, StrokeKind::Inside);
     }
 
     out

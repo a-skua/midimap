@@ -155,7 +155,24 @@ enum Status {
 struct Editor {
     note: u8,
     rows: Vec<Row>,
+    /// The note's mappings as shown when the editor opened. Saving checks the
+    /// file still has these, so changes made elsewhere are not overwritten.
+    original: Vec<NoteMapping>,
+    /// The file changed under the editor; Save is replaced by an explicit choice.
+    conflict: bool,
     error: Option<String>,
+}
+
+enum SaveError {
+    Invalid(String),
+    /// The note's mappings in the file differ from `Editor::original`.
+    Conflict,
+}
+
+impl From<String> for SaveError {
+    fn from(e: String) -> Self {
+        SaveError::Invalid(e)
+    }
 }
 
 struct Row {
@@ -170,7 +187,11 @@ impl App {
         let (synth, status) = match Synth::new() {
             Ok(s) => (
                 Some(s),
-                Status::Info("Click a key to play it, double-click to edit its mappings.".into()),
+                Status::Info(
+                    "Click a key to play it, double-click to edit its mappings \
+                     (or Tab to the keyboard: arrows select, Space plays, Enter edits)."
+                        .into(),
+                ),
             ),
             Err(e) => (None, Status::Error(format!("Sound disabled: {}", e))),
         };
@@ -374,26 +395,27 @@ impl App {
     }
 
     fn open_editor(&mut self, note: u8) {
-        let rows = self
-            .mappings
-            .get(&note)
-            .into_iter()
-            .flatten()
-            .map(|m| Row {
-                kind: m.kind,
-                value: m.value.clone(),
-                channel: m.channel.map(|c| c.to_string()).unwrap_or_default(),
-            })
-            .collect();
+        let original = self.mappings.get(&note).cloned().unwrap_or_default();
         self.editor = Some(Editor {
             note,
-            rows,
+            rows: original.iter().map(Row::from).collect(),
+            original,
+            conflict: false,
             error: None,
         });
     }
 
     /// Apply the editor's rows and write the file. On error nothing changes on disk.
-    fn save(&mut self, note: u8, rows: &[Row]) -> Result<(), String> {
+    ///
+    /// The file is read again first so edits to other keys made elsewhere are
+    /// kept. With `expected`, the save is refused if this key's mappings in
+    /// the file are no longer `expected`.
+    fn save(
+        &mut self,
+        note: u8,
+        rows: &[Row],
+        expected: Option<&[NoteMapping]>,
+    ) -> Result<(), SaveError> {
         let mappings = rows
             .iter()
             .map(|r| {
@@ -415,6 +437,12 @@ impl App {
             .collect::<Result<Vec<_>, String>>()?;
 
         let mut doc = ConfigDoc::open(self.doc.path())?;
+        if let Some(expected) = expected {
+            let on_disk = doc.note_mappings().remove(&note).unwrap_or_default();
+            if on_disk != expected {
+                return Err(SaveError::Conflict);
+            }
+        }
         doc.set_note_mappings(note, &mappings)?;
         doc.save()?;
         self.doc = doc;
@@ -444,15 +472,32 @@ impl App {
             });
 
         match action {
-            Some(EditorAction::Save) => {
+            Some(a @ (EditorAction::Save | EditorAction::Overwrite)) => {
                 let rows = std::mem::take(&mut editor.rows);
-                match self.save(editor.note, &rows) {
+                let expected = matches!(a, EditorAction::Save).then_some(&editor.original[..]);
+                let result = self.save(editor.note, &rows, expected);
+                editor.rows = rows;
+                match result {
                     Ok(()) => return,
-                    Err(e) => {
-                        editor.rows = rows;
-                        editor.error = Some(e);
+                    Err(SaveError::Invalid(e)) => editor.error = Some(e),
+                    Err(SaveError::Conflict) => {
+                        editor.conflict = true;
+                        editor.error = Some(format!(
+                            "{}'s mappings were changed in the file since this editor opened. \
+                             Overwrite them with yours, or load the file's version \
+                             (your edits here are discarded).",
+                            note_name(editor.note)
+                        ));
                     }
                 }
+            }
+            Some(EditorAction::LoadFromFile) => {
+                self.reload();
+                let original = self.mappings.get(&editor.note).cloned().unwrap_or_default();
+                editor.rows = original.iter().map(Row::from).collect();
+                editor.original = original;
+                editor.conflict = false;
+                editor.error = None;
             }
             Some(EditorAction::Cancel) => return,
             None => {}
@@ -464,8 +509,23 @@ impl App {
 }
 
 enum EditorAction {
+    /// Save unless the file changed under the editor.
     Save,
+    /// Save even though the file changed (after a conflict).
+    Overwrite,
+    /// Discard the edits and show the file's current mappings.
+    LoadFromFile,
     Cancel,
+}
+
+impl From<&NoteMapping> for Row {
+    fn from(m: &NoteMapping) -> Self {
+        Row {
+            kind: m.kind,
+            value: m.value.clone(),
+            channel: m.channel.map(|c| c.to_string()).unwrap_or_default(),
+        }
+    }
 }
 
 /// One mapping: action kind, channel and a remove button on top,
@@ -546,7 +606,14 @@ fn editor_ui(ui: &mut egui::Ui, editor: &mut Editor, action: &mut Option<EditorA
 
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.button("Save").clicked() {
+        if editor.conflict {
+            if ui.button("Overwrite").clicked() {
+                *action = Some(EditorAction::Overwrite);
+            }
+            if ui.button("Load file's version").clicked() {
+                *action = Some(EditorAction::LoadFromFile);
+            }
+        } else if ui.button("Save").clicked() {
             *action = Some(EditorAction::Save);
         }
         if ui.button("Cancel").clicked() {
@@ -590,7 +657,7 @@ impl eframe::App for App {
                         s.play(n);
                     }
                 }
-                if let Some(n) = resp.double_clicked {
+                if let Some(n) = resp.edit {
                     self.open_editor(n);
                 }
                 hovered = resp.hovered;
@@ -605,7 +672,15 @@ impl eframe::App for App {
                         .join(" / "),
                     None => "(no mapping)".into(),
                 };
-                ui.label(format!("{} (MIDI {}) → {}", note_name(n), n, summary));
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} (MIDI {}) → {}", note_name(n), n, summary));
+                    if Some(n) == self.selected
+                        && self.editor.is_none()
+                        && ui.button("Edit…").clicked()
+                    {
+                        self.open_editor(n);
+                    }
+                });
             }
             if let Some(e) = &self.midi.last_event {
                 ui.label(RichText::new(format!("Last MIDI in: {}", e)).weak());

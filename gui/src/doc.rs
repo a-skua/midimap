@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
@@ -37,7 +38,8 @@ pub struct NoteMapping {
     /// MIDI channel 1–16, or `None` for any channel.
     pub channel: Option<u8>,
     pub kind: ActionKind,
-    /// For `Keys`: tokens joined with `+` (e.g. `cmd+shift+z`).
+    /// For `Keys`: tokens joined with `+` (e.g. `cmd+shift+z`, `ctrl+++a`
+    /// for `["ctrl", "+", "a"]`); see [`split_combo`].
     /// For `Text` / `Sh`: the literal string.
     pub value: String,
 }
@@ -166,28 +168,80 @@ impl ConfigDoc {
     }
 
     /// Write the document to disk, creating `~/.config/midimap` if needed.
-    /// If the path is a symlink (e.g. into a dotfiles repo) its target is written.
+    ///
+    /// If the path is a symlink (e.g. into a dotfiles repo) its target is
+    /// written, even when that target does not exist yet. The file is
+    /// replaced atomically via a uniquely named temporary file in the same
+    /// directory, keeping the permissions of the file it replaces.
     pub fn save(&self) -> Result<(), String> {
-        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        if let Some(dir) = target.parent() {
-            fs::create_dir_all(dir)
-                .map_err(|e| format!("Cannot create '{}': {}", dir.display(), e))?;
+        let target = resolve_symlinks(&self.path)?;
+        let dir = match target.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
+        fs::create_dir_all(dir).map_err(|e| format!("Cannot create '{}': {}", dir.display(), e))?;
+
+        let err = |e: std::io::Error| format!("Cannot write '{}': {}", target.display(), e);
+        // Created exclusively and readable only by the owner (0600 on Unix).
+        let mut tmp = tempfile::Builder::new()
+            .prefix(".midimap-")
+            .suffix(".tmp")
+            .tempfile_in(dir)
+            .map_err(err)?;
+        match fs::metadata(&target) {
+            Ok(meta) => tmp
+                .as_file()
+                .set_permissions(meta.permissions())
+                .map_err(err)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err(e)),
         }
-        let mut tmp = target.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        fs::write(&tmp, self.doc.to_string())
-            .map_err(|e| format!("Cannot write '{}': {}", tmp.display(), e))?;
-        fs::rename(&tmp, &target).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("Cannot write '{}': {}", target.display(), e)
-        })
+        tmp.write_all(self.doc.to_string().as_bytes())
+            .map_err(err)?;
+        tmp.as_file().sync_all().map_err(err)?;
+        // On failure the temporary file is removed when dropped.
+        tmp.persist(&target).map_err(|e| err(e.error))?;
+        Ok(())
     }
 
     #[cfg(test)]
     fn text(&self) -> String {
         self.doc.to_string()
     }
+}
+
+/// Follow `path` through any chain of symlinks to the file that should be
+/// written. Unlike `fs::canonicalize` this also works when the final target
+/// does not exist yet (a dangling link), so the link itself is never replaced.
+fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
+    const MAX_HOPS: usize = 40;
+    let mut p = path.to_path_buf();
+    for _ in 0..MAX_HOPS {
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let link = fs::read_link(&p)
+                    .map_err(|e| format!("Cannot read link '{}': {}", p.display(), e))?;
+                // A relative link is relative to the directory holding it.
+                p = match p.parent() {
+                    Some(dir) => dir.join(link),
+                    None => link,
+                };
+            }
+            Ok(_) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(p),
+            Err(e) => return Err(format!("Cannot access '{}': {}", p.display(), e)),
+        }
+    }
+    Err(format!(
+        "Cannot write '{}': too many levels of symbolic links",
+        path.display()
+    ))
+}
+
+/// The editor's text for a `keys` array.
+fn array_combo(keys: &Array) -> String {
+    let parts: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
+    parts.join("+")
 }
 
 fn table_note(table: &Table) -> Option<u8> {
@@ -203,8 +257,7 @@ fn read_mapping(table: &Table) -> NoteMapping {
         .and_then(Item::as_integer)
         .and_then(|c| u8::try_from(c).ok());
     let (kind, value) = if let Some(keys) = table.get("keys").and_then(Item::as_array) {
-        let parts: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
-        (ActionKind::Keys, parts.join("+"))
+        (ActionKind::Keys, array_combo(keys))
     } else if let Some(text) = table.get("text").and_then(Item::as_str) {
         (ActionKind::Text, text.to_string())
     } else if let Some(sh) = table.get("sh").and_then(Item::as_str) {
@@ -225,14 +278,22 @@ fn write_mapping(table: &mut Table, m: &NoteMapping) {
         "channel",
         m.channel.map(|c| Value::from(i64::from(c))),
     );
-    let keys = (m.kind == ActionKind::Keys).then(|| {
-        let mut arr = Array::new();
-        for k in split_combo(&m.value) {
-            arr.push(k);
-        }
-        Value::Array(arr)
-    });
-    set_or_remove(table, "keys", keys);
+    // Leave an unedited `keys` array exactly as written.
+    let keys_unchanged = m.kind == ActionKind::Keys
+        && table
+            .get("keys")
+            .and_then(Item::as_array)
+            .is_some_and(|a| array_combo(a) == m.value);
+    if !keys_unchanged {
+        let keys = (m.kind == ActionKind::Keys).then(|| {
+            let mut arr = Array::new();
+            for k in split_combo(&m.value) {
+                arr.push(k);
+            }
+            Value::Array(arr)
+        });
+        set_or_remove(table, "keys", keys);
+    }
     set_or_remove(
         table,
         "text",
@@ -264,23 +325,26 @@ fn set_or_remove(table: &mut Table, key: &str, value: Option<Value>) {
     }
 }
 
-/// Split `cmd+shift+z` into tokens. A trailing `+` key is written `cmd++`.
+/// Split `cmd+shift+z` into tokens.
+///
+/// `+` separates tokens, and a `+` where a token is expected is the plus key
+/// itself: `cmd++` is `["cmd", "+"]` and `ctrl+++a` is `["ctrl", "+", "a"]`.
+/// So joining tokens with `+` and splitting again gives the same tokens.
 pub fn split_combo(s: &str) -> Vec<String> {
-    let s = s.trim();
-    if s == "+" {
-        return vec!["+".into()];
-    }
-    let (head, plus) = match s.strip_suffix("++") {
-        Some(h) => (h, true),
-        None => (s, false),
-    };
-    let mut out: Vec<String> = head
-        .split('+')
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .collect();
-    if plus {
-        out.push("+".into());
+    let mut out = Vec::new();
+    let mut rest = s.trim_start();
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('+') {
+            out.push("+".to_string());
+            rest = r;
+        } else {
+            let end = rest.find('+').unwrap_or(rest.len());
+            out.push(rest[..end].trim().to_string());
+            rest = &rest[end..];
+        }
+        // The separator after the token, if any.
+        rest = rest.trim_start();
+        rest = rest.strip_prefix('+').unwrap_or(rest).trim_start();
     }
     out
 }
@@ -422,17 +486,49 @@ keys = ["space"]
         assert_eq!(split_combo(" cmd + shift + z "), vec!["cmd", "shift", "z"]);
         assert_eq!(split_combo("cmd++"), vec!["cmd", "+"]);
         assert_eq!(split_combo("+"), vec!["+"]);
+        assert_eq!(split_combo("ctrl+++a"), vec!["ctrl", "+", "a"]);
+        assert_eq!(split_combo("++a"), vec!["+", "a"]);
+        assert_eq!(split_combo("cmd + + a"), vec!["cmd", "+", "a"]);
+        assert_eq!(split_combo("cmd+"), vec!["cmd"]);
         assert!(split_combo("").is_empty());
+        for tokens in [
+            vec!["ctrl", "+", "a"],
+            vec!["+", "+"],
+            vec!["cmd", "shift", "+"],
+            vec!["+"],
+        ] {
+            assert_eq!(split_combo(&tokens.join("+")), tokens);
+        }
+    }
+
+    #[test]
+    fn keeps_literal_plus_key_on_save() {
+        let mut d = doc("[[map]]\nnote = \"c4\"\nkeys = [\"ctrl\", \"+\", \"a\"]\n");
+        let mut m = d.note_mappings()[&60].clone();
+        assert_eq!(m, vec![keys("ctrl+++a")]);
+        // Changing only the channel leaves the array as written.
+        m[0].channel = Some(3);
+        d.set_note_mappings(60, &m).unwrap();
+        assert!(
+            d.text().contains(r#"keys = ["ctrl", "+", "a"]"#),
+            "{}",
+            d.text()
+        );
+        // Editing the combo itself also keeps the plus key.
+        d.set_note_mappings(60, &[keys("cmd+++b")]).unwrap();
+        assert!(
+            d.text().contains(r#"keys = ["cmd", "+", "b"]"#),
+            "{}",
+            d.text()
+        );
     }
 
     #[test]
     fn saves_through_symlink() {
-        let dir = std::env::temp_dir().join(format!("midimap-gui-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let real = dir.join("real.toml");
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
         fs::write(&real, SAMPLE).unwrap();
-        let link = dir.join("nested/config.toml");
+        let link = dir.path().join("nested/config.toml");
         fs::create_dir_all(link.parent().unwrap()).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -452,6 +548,66 @@ keys = ["space"]
                 .unwrap()
                 .contains(r#"note = "d4""#)
         );
-        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saves_through_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        // Relative link to a file (and directory) that do not exist yet.
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("dotfiles/midimap.toml", &link).unwrap();
+
+        let mut d = ConfigDoc::open(&link).unwrap();
+        d.set_note_mappings(60, &[keys("cmd+c")]).unwrap();
+        d.save().unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let real = dir.path().join("dotfiles/midimap.toml");
+        assert!(fs::read_to_string(real).unwrap().contains(r#"note = "c4""#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_permissions_and_leaves_no_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        // A leftover file named like the old fixed temp path must not matter.
+        fs::write(dir.path().join("config.toml.tmp"), "unrelated").unwrap();
+        fs::write(&path, SAMPLE).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let mut d = ConfigDoc::open(&path).unwrap();
+        d.set_note_mappings(62, &[keys("cmd+z")]).unwrap();
+        d.save().unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains(r#"note = "d4""#)
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("config.toml.tmp")).unwrap(),
+            "unrelated"
+        );
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+
+        // A new file is created owner-only.
+        let fresh = dir.path().join("new.toml");
+        ConfigDoc::open(&fresh).unwrap().save().unwrap();
+        let mode = fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }
