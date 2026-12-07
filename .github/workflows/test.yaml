@@ -1,0 +1,43 @@
+name: Test
+
+on:
+  pull_request: {}
+  # main のキャッシュは全PRから復元できるので，main でも回してキャッシュを作る
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions: {}
+
+# 同じPRに新しいコミットがpushされたら古いrunをキャンセルする
+# main は全コミットの結果を残すためキャンセルしない
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxdo-dev
+
+      # release.yaml では使わない (配布バイナリはキャッシュなしでビルドする)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # midimap と midimap-gui の両方をテストする
+      - run: cargo test --workspace --locked

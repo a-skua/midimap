@@ -1,5 +1,10 @@
 # midimap
 
+[![Test](https://github.com/a-skua/midimap/actions/workflows/test.yaml/badge.svg)](https://github.com/a-skua/midimap/actions/workflows/test.yaml)
+[![Release](https://github.com/a-skua/midimap/actions/workflows/release.yaml/badge.svg)](https://github.com/a-skua/midimap/actions/workflows/release.yaml)
+[![midimap on crates.io](https://img.shields.io/crates/v/midimap?label=midimap)](https://crates.io/crates/midimap)
+[![midimap-gui on crates.io](https://img.shields.io/crates/v/midimap-gui?label=midimap-gui)](https://crates.io/crates/midimap-gui)
+
 Map MIDI events (notes, CC) to keyboard shortcuts on macOS and Linux.
 
 Inspired by [midistroke](https://github.com/charlieroberts/midiStroke/),
@@ -30,6 +35,7 @@ cargo install midimap
 ### Prebuilt binaries
 
 Download from [Releases](https://github.com/a-skua/midimap/releases).
+Each archive contains both `midimap` and `midimap-gui`.
 Builds are provided for:
 
 - macOS (arm64)
@@ -62,6 +68,48 @@ The config file is resolved in this order:
 1. The path passed on the command line (if any)
 2. `./midimap.toml` (current directory)
 3. `~/.config/midimap/config.toml`
+
+## GUI editor (experimental)
+
+`midimap-gui` shows a piano keyboard for editing note mappings.
+It is published to crates.io as a separate crate (same requirements as `midimap`):
+
+```bash
+cargo install midimap-gui
+midimap-gui                      # edits ~/.config/midimap/config.toml
+midimap-gui path/to/config.toml
+```
+
+From a checkout, use `cargo run -p midimap-gui [-- path/to/config.toml]`.
+
+- **Click** a key to play it (sine tone through the default audio output)
+- **Double-click** a key to edit its mappings (`keys` / `text` / `sh`, optional channel)
+- **Keyboard only**: Tab to the keyboard, then arrows select a key
+  (←/→ semitone, ↑/↓ octave), Space plays it and Enter (or **Edit…**) edits it.
+- **Save** writes the file right away, creating `~/.config/midimap/` if needed.
+  Comments and untouched entries are kept as they are, and the file keeps its
+  permissions (a new file is created as 0600). If the key's mappings were changed
+  in the file since the editor opened, you choose to overwrite them or load the
+  file's version.
+- In the `keys` field, `+` separates keys; write the plus key itself as `+`
+  where a key is expected, e.g. `cmd++` or `ctrl+++a` (= `["ctrl", "+", "a"]`).
+- Keys with mappings are highlighted. CC mappings are not editable in the GUI yet.
+- **MIDI input**: connects to the port `midimap run` would use (`port` in the
+  config, else the first port); pick another one or **Rescan** in the header.
+  Keys held on the device light up, select the key and play a tone (**Sound**).
+  With **MIDI learn** on, pressing a key on the device opens its editor.
+  The GUI can stay connected while `midimap run` is running, but `run` reads
+  the config only at startup: restart it after saving.
+- **Run**: toggle **▶ Run** to fire mapped actions for MIDI input, like
+  `midimap run`, with saved changes applied immediately. Actions are paused
+  while an editor is open or MIDI learn is on, and clicking keys on screen
+  never runs them. On macOS the app or terminal running `midimap-gui` needs
+  the Accessibility permission. Don't use it together with `midimap run`, or
+  each action fires twice.
+- **Japanese text**: egui's bundled fonts have no CJK glyphs, so a system
+  font is loaded as a fallback (Hiragino on macOS; Noto Sans CJK, IPA or
+  Takao on Linux, e.g. `sudo apt-get install fonts-noto-cjk`). To use another
+  font, set `MIDIMAP_GUI_FONT=/path/to/font.ttf` (`.otf`/`.ttc` also work).
 
 ## Configuration
 

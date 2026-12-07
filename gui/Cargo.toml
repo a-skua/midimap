@@ -1,0 +1,25 @@
+[package]
+name = "midimap-gui"
+version.workspace = true
+edition.workspace = true
+description = "Piano-keyboard editor for midimap config files."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../README.md"
+keywords = ["midi", "gui", "keymap", "piano", "shortcut"]
+categories = ["gui"]
+
+[[bin]]
+name = "midimap-gui"
+path = "src/main.rs"
+
+[dependencies]
+midimap.workspace = true
+midir = "0.9"
+clap = { version = "4", features = ["derive"] }
+toml = "0.8"
+toml_edit = "0.22"
+cpal = "0.16"
+eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow", "x11", "wayland"] }
+tempfile = "3.27.0"

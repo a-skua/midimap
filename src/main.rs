@@ -1,7 +1,4 @@
-mod action;
 mod command;
-mod config;
-mod keys;
 
 use clap::{Parser, Subcommand};
 

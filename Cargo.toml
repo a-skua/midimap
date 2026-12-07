@@ -1,11 +1,27 @@
-[package]
-name = "midimap"
-version = "2026.12.6"
+[workspace]
+members = ["gui"]
+resolver = "3"
+
+# midimap と midimap-gui は同じ y.m.d バージョンで一緒にリリースする
+[workspace.package]
+version = "2026.12.7"
 edition = "2024"
-description = "Map MIDI events (notes, CC) to keyboard shortcuts on macOS and Linux."
 license = "MIT"
 repository = "https://github.com/a-skua/midimap"
 homepage = "https://github.com/a-skua/midimap"
+
+[workspace.dependencies]
+# version は [workspace.package] と揃える (ずれると cargo がエラーにする)
+midimap = { path = ".", version = "=2026.12.7" }
+
+[package]
+name = "midimap"
+version.workspace = true
+edition.workspace = true
+description = "Map MIDI events (notes, CC) to keyboard shortcuts on macOS and Linux."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 readme = "README.md"
 keywords = ["midi", "cli", "keymap", "keyboard", "shortcut"]
 categories = ["command-line-utilities"]
@@ -14,6 +30,9 @@ exclude = [
     "target",
     ".github",
 ]
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "midimap"
