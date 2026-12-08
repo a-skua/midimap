@@ -29,6 +29,7 @@ exclude = [
     "midimap.toml",
     "target",
     ".github",
+    "scripts",
 ]
 
 [lib]
