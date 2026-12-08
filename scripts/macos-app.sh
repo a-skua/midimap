@@ -18,34 +18,8 @@ rm -rf "${app}"
 mkdir -p "${app}/Contents/MacOS"
 cp "${bin}" "${app}/Contents/MacOS/midimap-gui"
 
-cat > "${app}/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key>
-  <string>midimap-gui</string>
-  <key>CFBundleDisplayName</key>
-  <string>midimap-gui</string>
-  <key>CFBundleIdentifier</key>
-  <string>io.github.a-skua.midimap-gui</string>
-  <key>CFBundleExecutable</key>
-  <string>midimap-gui</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleShortVersionString</key>
-  <string>${version}</string>
-  <key>CFBundleVersion</key>
-  <string>${version}</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>LSMinimumSystemVersion</key>
-  <string>11.0</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
-</dict>
-</plist>
-PLIST
+# Info.plist は ERB テンプレートから生成する (erb は macOS runner の Ruby に入っている)
+erb version="${version}" "$(dirname "$0")/Info.plist.erb" > "${app}/Contents/Info.plist"
 plutil -lint "${app}/Contents/Info.plist" >/dev/null
 
 # Info.plist を含めてバンドル全体に ad-hoc 署名する
