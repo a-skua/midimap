@@ -56,10 +56,21 @@ jobs:
       # midimap と midimap-gui の両方をビルドする
       - run: cargo build --release --workspace
 
+      # macOS では midimap-gui を Finder から起動できる .app にもまとめる
+      - name: Bundle midimap-gui.app
+        if: runner.os == 'macOS'
+        run: scripts/macos-app.sh target/release/midimap-gui "${TAG%%+*}" target/release
+        env:
+          TAG: ${{ github.ref_name }}
+
       - name: Package
         run: |
+          files="midimap midimap-gui"
+          if [ "${RUNNER_OS}" = macOS ]; then
+            files="${files} midimap-gui.app"
+          fi
           tar czf midimap-${{ github.ref_name }}-${{ matrix.target }}.tar.gz \
-            -C target/release midimap midimap-gui
+            -C target/release ${files}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

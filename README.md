@@ -41,6 +41,15 @@ Builds are provided for:
 - macOS (arm64)
 - Linux (amd64, arm64)
 
+The macOS archive also contains `midimap-gui.app`, which can be moved to
+`/Applications` and launched from Finder. It is ad-hoc signed but not notarized,
+so macOS blocks the first launch: allow it in System Settings → Privacy &
+Security → **Open Anyway**, or run
+`xattr -d com.apple.quarantine midimap-gui.app`.
+Launched from Finder, it edits `~/.config/midimap/config.toml`, and `sh`
+actions in **Run** get only the system `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`),
+so use absolute paths for other commands.
+
 ### From source
 
 ```bash
